@@ -137,6 +137,9 @@ it returns the final modified outcome of all the patches.
 
 If any of the operations fail, an error is thrown with details as to what happened.
 
+To prevent prototype pollution, a pointer containing the key `__proto__` throws an error, unless the key belongs to a
+`Map`.
+
 ## Homepage
 
 You can find more about this on [GitHub](https://github.com/hollandjake/mini-rfc6902).
