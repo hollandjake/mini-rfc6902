@@ -122,7 +122,13 @@ function cloneObject<T extends object>(val: T, opts: WithSkip<CloneOpts> & { [re
   opts[refs].set(val, cloned);
 
   Object.getOwnPropertyNames(val).forEach((k) => {
-    cloned[k as never] = clone(val[k as never], opts);
+    const value = clone(val[k as never], opts);
+    if (k === '__proto__') {
+      // Plain assignment would change the prototype of the clone instead of copying the key
+      Object.defineProperty(cloned, k, { value, writable: true, enumerable: true, configurable: true });
+    } else {
+      cloned[k as never] = value;
+    }
   });
   Object.getOwnPropertySymbols(val).forEach((k) => {
     cloned[k as never] = clone(val[k as never], opts);

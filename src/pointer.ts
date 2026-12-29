@@ -83,10 +83,12 @@ export class Pointer {
           if (existCheck && !parent.has(key)) throw new MissingError(this);
           value = parent.get(key);
         } else {
-          let resolvedKey: string | number = key as never;
-          if (typeof key === 'object' && 'toString' in key) resolvedKey = key.toString();
-          if (existCheck && !(resolvedKey in parent)) throw new MissingError(this);
-          value = parent[resolvedKey as never];
+          // Resolve once, so the key that is checked is also the key the caller writes to
+          if (typeof key === 'object' && 'toString' in key) key = key.toString();
+          // `__proto__` resolves to the shared prototype, so following it would allow prototype pollution
+          if (key === '__proto__') throw new PointerError(`Forbidden key '__proto__' in pointer '${this}'`);
+          if (existCheck && !((key as PropertyKey) in parent)) throw new MissingError(this);
+          value = parent[key as never];
         }
       }
     }
@@ -149,6 +151,8 @@ export class Pointer {
       } else {
         obj.splice(Number(key), 0, newVal);
       }
+    } else if (obj instanceof Map) {
+      obj.set(key, newVal);
     } else if (key !== undefined) {
       // biome-ignore lint/style/noNonNullAssertion: We expect it to error here
       obj![key as never] = newVal as never;
