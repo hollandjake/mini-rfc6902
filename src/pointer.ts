@@ -78,6 +78,8 @@ export class Pointer {
       if (typeof parent !== 'object') throw new PointerError(`Invalid key '${key}' for ${parent}`);
 
       key = this.tokens[i];
+      // Resolve once, so the key that is checked is also the key the caller writes to. Maps can have objects as keys
+      if (typeof key === 'object' && !(parent instanceof Map)) key = String(key);
       if (key === '-') {
         if (Array.isArray(parent)) key = parent.length;
         else throw new PointerError(`Invalid key '-' for ${parent}`);
@@ -93,8 +95,6 @@ export class Pointer {
           if (existCheck && !parent.has(key)) throw new MissingError(this);
           value = parent.get(key);
         } else {
-          // Resolve once, so the key that is checked is also the key the caller writes to
-          if (typeof key === 'object' && 'toString' in key) key = key.toString();
           // `__proto__` resolves to the shared prototype, so following it would allow prototype pollution
           if (key === '__proto__') throw new PointerError(`Forbidden key '__proto__' in pointer '${this}'`);
           if (existCheck && !((key as PropertyKey) in parent)) throw new MissingError(this);

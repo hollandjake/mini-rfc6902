@@ -1,7 +1,7 @@
 import { describe, test } from 'vitest';
 import { apply } from './apply';
 import { create } from './create';
-import { PointerError } from './error';
+import { MissingError, PointerError } from './error';
 import type { Patch } from './patch';
 import { Pointer } from './pointer';
 
@@ -61,6 +61,24 @@ describe('Array indices', () => {
     ['numeric token', ['+', new Pointer([1]), 'x'], [1, 'x', 2]],
   ] as [string, Patch[number], unknown][])('%s still works', ([, op, expected], { expect }) => {
     expect(apply([1, 2], [op])).toEqual(expected);
+  });
+
+  test('object tokens are resolved once, from their string form', ({ expect }) => {
+    const token = (str: string, num: number) => new Pointer([{ toString: () => str, valueOf: () => num } as never]);
+
+    for (const op of ['~', '+'] as const) {
+      expect(() => apply([1, 2], [[op, token('5', NaN), 'x']])).toThrow(MissingError);
+      expect(() => apply([1, 2], [[op, token('5', 0), 'x']])).toThrow(MissingError);
+    }
+    expect(apply([1, 2], [['~', token('1', 0), 'x']])).toEqual([1, 'x']);
+    expect(apply([1, 2], [['+', token('1', 0), 'x']])).toEqual([1, 'x', 2]);
+    expect(apply([1, 2], [['-', token('1', 0)]])).toEqual([1]);
+    expect(apply([1, 2], [['+', token('-', 0), 'x']])).toEqual([1, 2, 'x']);
+  });
+
+  test('object tokens stay usable as Map keys', ({ expect }) => {
+    const key = {};
+    expect(apply(new Map(), [['+', new Pointer([key]), 1]])).toEqual(new Map([[key, 1]]));
   });
 
   test('index-like keys on objects are unaffected', ({ expect }) => {
