@@ -1,7 +1,13 @@
 on:
+  # Runs on main record the baseline that CodSpeed compares pull requests against
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
+  # Lets CodSpeed trigger backtests to generate initial data
+  workflow_dispatch:
   workflow_call: {}
 
 permissions:
