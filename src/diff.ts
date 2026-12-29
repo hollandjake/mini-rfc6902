@@ -16,6 +16,7 @@ import {
   clone,
   type Differ,
   type DiffOpts,
+  type EqOpts,
   eq,
   eqArray,
   eqCustom,
@@ -259,7 +260,7 @@ function diffArray(input: Array<unknown>, output: Array<unknown>, ptr: Pointer, 
   const dp: number[][] = Array.from({ length: inputSize + 1 }, () =>
     Array.from({ length: outputSize + 1 }, () => Infinity),
   );
-  const ops: (Mini.Op | null)[][] = Array.from({ length: inputSize + 1 }, () =>
+  const steps: (ArrayStep | null)[][] = Array.from({ length: inputSize + 1 }, () =>
     Array.from({ length: outputSize + 1 }, () => null),
   );
 
@@ -269,103 +270,183 @@ function diffArray(input: Array<unknown>, output: Array<unknown>, ptr: Pointer, 
   // Fill the DP table
   for (let inputIndex = 0; inputIndex <= inputSize; inputIndex++) {
     for (let outputIndex = 0; outputIndex <= outputSize; outputIndex++) {
+      const current = dp[inputIndex][outputIndex];
+      if (current === Infinity) continue;
+
       // Equality check
       if (inputIndex < inputSize && outputIndex < outputSize && eq(input[inputIndex], output[outputIndex], opts)) {
-        if (dp[inputIndex + 1][outputIndex + 1] > dp[inputIndex][outputIndex]) {
-          dp[inputIndex + 1][outputIndex + 1] = dp[inputIndex][outputIndex];
-          ops[inputIndex + 1][outputIndex + 1] = null;
+        if (current < dp[inputIndex + 1][outputIndex + 1]) {
+          dp[inputIndex + 1][outputIndex + 1] = current;
+          steps[inputIndex + 1][outputIndex + 1] = { kind: 'match' };
         }
       }
 
       // Add
       if (outputIndex < outputSize) {
-        const op: Mini.Op = ['+', ptr.extend(inputIndex), output[outputIndex]];
-        const cost = dp[inputIndex][outputIndex] + getCost(input[inputIndex], op, opts);
+        const op: Mini.Op = ['+', ptr.extend(outputIndex), output[outputIndex]];
+        const cost = current + getCost(input[inputIndex], op, opts);
         if (cost < dp[inputIndex][outputIndex + 1]) {
           dp[inputIndex][outputIndex + 1] = cost;
-          ops[inputIndex][outputIndex + 1] = op;
+          steps[inputIndex][outputIndex + 1] = { kind: 'add' };
         }
       }
 
       // Remove
       if (inputIndex < inputSize) {
-        const op: Mini.Op = ['-', ptr.extend(inputIndex)];
-        const cost = dp[inputIndex][outputIndex] + getCost(input[inputIndex], op, opts);
+        const op: Mini.Op = ['-', ptr.extend(outputIndex)];
+        const cost = current + getCost(input[inputIndex], op, opts);
         if (cost < dp[inputIndex + 1][outputIndex]) {
           dp[inputIndex + 1][outputIndex] = cost;
-          ops[inputIndex + 1][outputIndex] = op;
+          steps[inputIndex + 1][outputIndex] = { kind: 'remove' };
         }
       }
 
       // Replace
       if (inputIndex < inputSize && outputIndex < outputSize) {
-        const op: Mini.Op = ['~', ptr.extend(inputIndex), output[outputIndex]];
-        const cost = dp[inputIndex][outputIndex] + getCost(input[inputIndex], op, opts);
+        const op: Mini.Op = ['~', ptr.extend(outputIndex), output[outputIndex]];
+        const cost = current + getCost(input[inputIndex], op, opts);
         if (cost < dp[inputIndex + 1][outputIndex + 1]) {
           dp[inputIndex + 1][outputIndex + 1] = cost;
-          ops[inputIndex + 1][outputIndex + 1] = op;
+          steps[inputIndex + 1][outputIndex + 1] = { kind: 'replace' };
         }
       }
 
       // Copy
       if (outputIndex < outputSize) {
-        for (let k = 0; k < inputIndex; k++) {
-          if (eq(input[k], output[outputIndex], opts)) {
-            const op: Mini.Op = ['^', ptr.extend(k), ptr.extend(outputIndex)];
-            const cost = dp[inputIndex][outputIndex] + getCost(input[k], op, opts);
-            if (cost < dp[inputIndex][outputIndex + 1]) {
-              dp[inputIndex][outputIndex + 1] = cost;
-              ops[inputIndex][outputIndex + 1] = op;
-            }
-          }
-        }
-      }
+        for (let source = 0; source < inputIndex; source++) {
+          if (!eq(input[source], output[outputIndex], opts)) continue;
 
-      // Replace Entire Array
-      if (inputIndex < inputSize && outputIndex < outputSize) {
-        const replaceArrayOp: Mini.Op = ['~', ptr, output.slice(0, outputIndex + 1)];
-        const replaceArrayCost = getCost(input, replaceArrayOp, opts);
-        if (replaceArrayCost < dp[inputIndex][outputIndex]) {
-          dp[inputIndex + 1][outputIndex + 1] = replaceArrayCost;
-          ops[inputIndex + 1][outputIndex + 1] = replaceArrayOp;
+          const op: Mini.Op = ['^', ptr.extend(source), ptr.extend(outputIndex)];
+          const cost = current + getCost(input[source], op, opts);
+          if (cost < dp[inputIndex][outputIndex + 1]) {
+            dp[inputIndex][outputIndex + 1] = cost;
+            steps[inputIndex][outputIndex + 1] = { kind: 'copy', source };
+          }
         }
       }
     }
   }
 
-  // Backtrack to get the operations list
-  const operations: MiniPatch = [];
+  // Replacing the entire array is a single step from the start of the grid to its end, only
+  // taken when it is strictly cheaper than the element-wise steps found above
+  const replaceAllCost = getCost(input, ['~', ptr, output], opts);
+  if (replaceAllCost < dp[inputSize][outputSize]) {
+    dp[inputSize][outputSize] = replaceAllCost;
+    steps[inputSize][outputSize] = { kind: 'replaceAll' };
+  }
 
+  // Walk back from the end of the grid to collect the chosen steps, which gives the script
+  // in the order it consumes the input and the output
+  const script: ArrayStep[] = [];
   for (let inputIndex = inputSize, outputIndex = outputSize; inputIndex > 0 || outputIndex > 0; ) {
-    const op = ops[inputIndex][outputIndex];
-    if (op) {
-      if (op[0] === '+') {
-        // Changes to the array shape need to be appended rather than prepended
-        operations.push(op);
-        outputIndex--;
-      } else if (op[0] === '-') {
-        operations.unshift(op);
+    const step = steps[inputIndex][outputIndex];
+    if (!step) break;
+
+    script.push(step);
+    switch (step.kind) {
+      case 'replaceAll':
+        inputIndex = 0;
+        outputIndex = 0;
+        break;
+      case 'match':
+      case 'replace':
         inputIndex--;
-      } else if (op[0] === '~') {
-        if (op[1] === ptr) {
-          operations.unshift(op);
-          // Early termination since we replaced the entire array
-          return operations;
+        outputIndex--;
+        break;
+      case 'add':
+      case 'copy':
+        outputIndex--;
+        break;
+      case 'remove':
+        inputIndex--;
+        break;
+    }
+  }
+  script.reverse();
+
+  // Emit the operations while walking the script. Every index is relative to the array as it
+  // stands at that point in the patch, so after `outputIndex` elements have been produced the
+  // positions `0..outputIndex-1` hold `output[0..outputIndex-1]` and the part of the input that
+  // has not been consumed yet follows it, at position `outputIndex` onwards
+  const operations: MiniPatch = [];
+  const slots: (number | null)[] = input.map((_, index) => index);
+  let outputIndex = 0;
+
+  for (const step of script) {
+    switch (step.kind) {
+      case 'match':
+        outputIndex++;
+        break;
+      case 'add':
+        operations.push(['+', ptr.extend(outputIndex), output[outputIndex]]);
+        slots.splice(outputIndex, 0, null);
+        outputIndex++;
+        break;
+      case 'remove':
+        operations.push(['-', ptr.extend(outputIndex)]);
+        slots.splice(outputIndex, 1);
+        break;
+      case 'replace':
+        operations.push(['~', ptr.extend(outputIndex), output[outputIndex]]);
+        slots[outputIndex] = null;
+        outputIndex++;
+        break;
+      case 'copy': {
+        // Earlier operations may have removed the element chosen as the source, or shifted it
+        // along, so its position is looked up in the array as it stands now
+        let source = slots.indexOf(step.source);
+        if (source === -1) source = findCopySource(slots, input, output[outputIndex], outputIndex, opts);
+
+        if (source === -1) {
+          // No copy of the value is left in the array, so it has to be added
+          operations.push(['+', ptr.extend(outputIndex), output[outputIndex]]);
+        } else {
+          operations.push(['^', ptr.extend(source), ptr.extend(outputIndex)]);
         }
-        operations.push(op);
-        inputIndex--;
-        outputIndex--;
-      } else if (op[0] === '^') {
-        operations.unshift(op);
-        outputIndex--;
+
+        slots.splice(outputIndex, 0, null);
+        outputIndex++;
+        break;
       }
-    } else {
-      inputIndex--;
-      outputIndex--;
+      case 'replaceAll':
+        return [['~', ptr, output]];
     }
   }
 
   return operations;
+}
+
+/**
+ * A single step of the edit script chosen by the {@link diffArray} dynamic program.
+ *
+ * Steps describe how the input and output line up rather than which operations to emit, the
+ * operations (and their indices) are derived from the script once it is complete
+ */
+type ArrayStep =
+  | { kind: 'match' }
+  | { kind: 'add' }
+  | { kind: 'remove' }
+  | { kind: 'replace' }
+  | { kind: 'copy'; source: number }
+  | { kind: 'replaceAll' };
+
+/**
+ * Find the position of an element that is still in the array and equal to `value`, looking only
+ * at the positions before `before`
+ */
+function findCopySource(
+  slots: (number | null)[],
+  input: Array<unknown>,
+  value: unknown,
+  before: number,
+  opts: EqOpts,
+): number {
+  for (let position = 0; position < before; position++) {
+    const source = slots[position];
+    if (source !== null && eq(input[source], value, opts)) return position;
+  }
+
+  return -1;
 }
 
 function diffWrapper(input: object, output: object, ptr: Pointer, opts: WithSkip<DiffOpts>): MiniPatch {
