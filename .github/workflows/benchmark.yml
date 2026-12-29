@@ -26,7 +26,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v3
+        uses: CodSpeedHQ/action@v5
         with:
+          mode: simulation
           run: bun run bench
           token: ${{ secrets.CODSPEED_TOKEN }}
