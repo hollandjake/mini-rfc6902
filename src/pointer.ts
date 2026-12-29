@@ -3,6 +3,13 @@ import { MissingError, PointerError } from './error';
 type Token = string | number | { toString: () => string };
 
 /**
+ * Array indices are digits without leading zeros
+ *
+ * @see https://datatracker.ietf.org/doc/html/rfc6901#section-4
+ */
+const ArrayIndex = /^(?:0|[1-9]\d*)$/;
+
+/**
  * RFC-6901 complaint pointer
  *
  * Identifies a specific value within a JavaScript Object Notation (JSON) document.
@@ -22,6 +29,9 @@ export class Pointer {
       if (str instanceof Uint8Array || str instanceof ArrayBuffer) str = new TextDecoder().decode(str);
     }
     if (typeof str !== 'string') throw new PointerError(`Invalid pointer '${str}'`);
+
+    if (str && !str.startsWith('/'))
+      throw new PointerError(`Invalid pointer '${str}', must be empty or start with '/'`);
 
     const [, ...tokens] = str.split('/');
     return new Pointer(tokens.map(tokenUnescape));
@@ -68,23 +78,23 @@ export class Pointer {
       if (typeof parent !== 'object') throw new PointerError(`Invalid key '${key}' for ${parent}`);
 
       key = this.tokens[i];
+      // Resolve once, so the key that is checked is also the key the caller writes to. Maps can have objects as keys
+      if (typeof key === 'object' && !(parent instanceof Map)) key = String(key);
       if (key === '-') {
         if (Array.isArray(parent)) key = parent.length;
         else throw new PointerError(`Invalid key '-' for ${parent}`);
       }
 
       if (Array.isArray(parent)) {
+        if (!ArrayIndex.test(String(key))) throw new PointerError(`Invalid array index '${String(key)}' in '${this}'`);
         const arrayKey = Number(key);
-        if (Number.isNaN(arrayKey)) throw new PointerError(`Invalid key '${key}' for ${parent}`);
-        if (existCheck && (arrayKey < 0 || arrayKey >= parent.length)) throw new MissingError(this);
+        if (existCheck && arrayKey >= parent.length) throw new MissingError(this);
         value = parent[arrayKey];
       } else {
         if (parent instanceof Map) {
           if (existCheck && !parent.has(key)) throw new MissingError(this);
           value = parent.get(key);
         } else {
-          // Resolve once, so the key that is checked is also the key the caller writes to
-          if (typeof key === 'object' && 'toString' in key) key = key.toString();
           // `__proto__` resolves to the shared prototype, so following it would allow prototype pollution
           if (key === '__proto__') throw new PointerError(`Forbidden key '__proto__' in pointer '${this}'`);
           if (existCheck && !((key as PropertyKey) in parent)) throw new MissingError(this);
@@ -149,6 +159,8 @@ export class Pointer {
       if (key === '-') {
         obj.push(newVal);
       } else {
+        // Adding at the end is allowed, but going past it would leave a gap
+        if (Number(key) > obj.length) throw new MissingError(this);
         obj.splice(Number(key), 0, newVal);
       }
     } else if (obj instanceof Map) {
@@ -170,6 +182,7 @@ export class Pointer {
       if (obj instanceof Map) {
         obj.set(key, value);
       } else {
+        if (Array.isArray(obj) && Number(key) >= obj.length) throw new MissingError(this);
         // biome-ignore lint/style/noNonNullAssertion: We expect it to error here
         obj![key as never] = value as never;
       }
@@ -197,7 +210,13 @@ export class Pointer {
   }
 
   public asymmetricMatch(other: unknown): boolean {
-    const o = Pointer.from(other as never);
+    let o: Pointer;
+    try {
+      o = Pointer.from(other as never);
+    } catch (e) {
+      if (e instanceof PointerError) return false;
+      throw e;
+    }
     return this.tokens.length === o.tokens.length && this.tokens.every((t, i) => String(o.tokens[i]) === String(t));
   }
 }
