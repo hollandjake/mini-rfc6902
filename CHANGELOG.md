@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.1](https://github.com/hollandjake/mini-rfc6902/compare/v0.9.0...v0.9.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* create correct patches for arrays ([#47](https://github.com/hollandjake/mini-rfc6902/issues/47)) ([d1ca7df](https://github.com/hollandjake/mini-rfc6902/commit/d1ca7df87616b6754b4ec9b73844084e8ad35ab4))
+* prevent prototype pollution when applying patches ([#41](https://github.com/hollandjake/mini-rfc6902/issues/41)) ([08209fb](https://github.com/hollandjake/mini-rfc6902/commit/08209fb62393da0b20cf0634af69fa244070dce1)), refs [#40](https://github.com/hollandjake/mini-rfc6902/issues/40)
+* reject invalid pointers and array indices, and diff arrays against objects ([#44](https://github.com/hollandjake/mini-rfc6902/issues/44)) ([6ae9129](https://github.com/hollandjake/mini-rfc6902/commit/6ae91298da4f95f15a6952f28fa53b6a65456c9f))
+
 ## [0.9.0](https://github.com/hollandjake/mini-rfc6902/compare/v0.8.0...v0.9.0) (2026-07-14)
 
 
