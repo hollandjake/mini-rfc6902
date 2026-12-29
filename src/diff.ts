@@ -250,6 +250,8 @@ function diffPrimitive(input: unknown, output: unknown, ptr: Pointer, opts: With
  */
 function diffArray(input: Array<unknown>, output: Array<unknown>, ptr: Pointer, opts: WithSkip<CreateOpts>): MiniPatch {
   if (eqArray(input, output, opts)) return [];
+  // Only one side is an array, so there are no elements to compare
+  if (!Array.isArray(input) || !Array.isArray(output)) return [['~', ptr, output]];
 
   const inputSize = input.length;
   const outputSize = output.length;
