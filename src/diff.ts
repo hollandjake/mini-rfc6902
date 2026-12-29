@@ -242,7 +242,11 @@ function diffPrimitive(input: unknown, output: unknown, ptr: Pointer, opts: With
  * > remove
  * > replace
  * > copy
- * > replace array
+ *
+ * Operations are listed from the end of the array to the start. Every index refers to `input`, which stays valid
+ * because an operation only shifts the elements after it, and those have already been handled.
+ *
+ * Replacing the entire array is considered separately, see {@link checkFullReplace}
  *
  * TODO:
  *  - Add support for move (alias for remove and add)
@@ -307,11 +311,11 @@ function diffArray(input: Array<unknown>, output: Array<unknown>, ptr: Pointer, 
         }
       }
 
-      // Copy
+      // Copy, only from elements before this one as they are still unchanged when the operation is applied
       if (outputIndex < outputSize) {
         for (let k = 0; k < inputIndex; k++) {
           if (eq(input[k], output[outputIndex], opts)) {
-            const op: Mini.Op = ['^', ptr.extend(k), ptr.extend(outputIndex)];
+            const op: Mini.Op = ['^', ptr.extend(k), ptr.extend(inputIndex)];
             const cost = dp[inputIndex][outputIndex] + getCost(input[k], op, opts);
             if (cost < dp[inputIndex][outputIndex + 1]) {
               dp[inputIndex][outputIndex + 1] = cost;
@@ -320,49 +324,19 @@ function diffArray(input: Array<unknown>, output: Array<unknown>, ptr: Pointer, 
           }
         }
       }
-
-      // Replace Entire Array
-      if (inputIndex < inputSize && outputIndex < outputSize) {
-        const replaceArrayOp: Mini.Op = ['~', ptr, output.slice(0, outputIndex + 1)];
-        const replaceArrayCost = getCost(input, replaceArrayOp, opts);
-        if (replaceArrayCost < dp[inputIndex][outputIndex]) {
-          dp[inputIndex + 1][outputIndex + 1] = replaceArrayCost;
-          ops[inputIndex + 1][outputIndex + 1] = replaceArrayOp;
-        }
-      }
     }
   }
 
-  // Backtrack to get the operations list
+  // Backtrack to get the operations list, this visits the array from end to start
   const operations: MiniPatch = [];
 
   for (let inputIndex = inputSize, outputIndex = outputSize; inputIndex > 0 || outputIndex > 0; ) {
     const op = ops[inputIndex][outputIndex];
-    if (op) {
-      if (op[0] === '+') {
-        // Changes to the array shape need to be appended rather than prepended
-        operations.push(op);
-        outputIndex--;
-      } else if (op[0] === '-') {
-        operations.unshift(op);
-        inputIndex--;
-      } else if (op[0] === '~') {
-        if (op[1] === ptr) {
-          operations.unshift(op);
-          // Early termination since we replaced the entire array
-          return operations;
-        }
-        operations.push(op);
-        inputIndex--;
-        outputIndex--;
-      } else if (op[0] === '^') {
-        operations.unshift(op);
-        outputIndex--;
-      }
-    } else {
-      inputIndex--;
-      outputIndex--;
-    }
+    if (op) operations.push(op);
+
+    // Add and copy only consume an output element, remove only consumes an input element, the rest consume both
+    if (op?.[0] !== '+' && op?.[0] !== '^') inputIndex--;
+    if (op?.[0] !== '-') outputIndex--;
   }
 
   return operations;
